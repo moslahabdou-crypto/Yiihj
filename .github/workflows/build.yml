@@ -13,14 +13,59 @@ jobs:
       - name: Detect mod folder
         id: detect
         run: |
-          FILE=$(find . -name build.gradle -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/build/*' | head -n 1)
+          find_gradle() {
+            find . -type f \( -name build.gradle -o -name build.gradle.kts \) \
+              -not -path './.git/*' -not -path '*/node_modules/*' \
+              -not -path '*/.gradle/*' -not -path '*/build/libs/*' |
+              awk '{print length($0) " " $0}' | sort -n | head -n 1 | cut -d' ' -f2-
+          }
+
+          FILE=$(find_gradle)
+
           if [ -z "$FILE" ]; then
-            echo "No build.gradle found in repo"
+            echo "No build.gradle found, looking for zip files..."
+            find . -iname '*.zip' -not -path './.git/*' -print0 |
+            while IFS= read -r -d '' Z; do
+              echo "Unzipping: $Z"
+              unzip -oq "$Z" -d "_unzipped/$(basename "$Z" .zip)"
+            done
+            FILE=$(find_gradle)
+          fi
+
+          if [ -z "$FILE" ]; then
+            TOML=$(find . -name mods.toml -not -path './.git/*' | head -n 1)
+            if [ -n "$TOML" ]; then
+              echo "::error::Found mod sources ($TOML) but no build.gradle next to them"
+            else
+              echo "::error::No build.gradle and no mod sources anywhere in the repo"
+            fi
+            echo "Repo contents:"
+            find . -not -path './.git/*' -not -name '.git' | head -n 100
             exit 1
           fi
+
           DIR=$(dirname "$FILE")
           echo "Found mod at: $DIR"
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Inspect mod folder
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: |
+          echo "Mod folder contents:"
+          find . -type f -not -path './.git/*' -not -path './build/*' -not -path './.gradle/*' | sort
+
+          MISSING=0
+          for f in settings.gradle gradle.properties src/main/resources/META-INF/mods.toml; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing required file: $f"
+              MISSING=1
+            fi
+          done
+          if ! find src/main/java -name '*.java' 2>/dev/null | grep -q .; then
+            echo "::error::No .java sources under src/main/java"
+            MISSING=1
+          fi
+          exit $MISSING
 
       - uses: actions/setup-java@v4
         with:
@@ -35,7 +80,14 @@ jobs:
         working-directory: ${{ steps.detect.outputs.dir }}
         run: gradle jar reobfJar --no-daemon
 
+      - name: Check jar
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: |
+          ls -la build/libs
+          ls build/libs/*.jar
+
       - uses: actions/upload-artifact@v4
         with:
           name: ore-vanishing-jar
           path: ${{ steps.detect.outputs.dir }}/build/libs/*.jar
+          if-no-files-found: error
