@@ -26,8 +26,10 @@ jobs:
             echo "No build.gradle found, looking for zip files..."
             find . -iname '*.zip' -not -path './.git/*' -print0 |
             while IFS= read -r -d '' Z; do
-              echo "Unzipping: $Z"
-              unzip -oq "$Z" -d "_unzipped/$(basename "$Z" .zip)"
+              OUT="_unzipped/$(basename "$Z" .zip)"
+              echo "Unzipping: $Z -> $OUT"
+              mkdir -p "$OUT"
+              unzip -oq "$Z" -d "$OUT"
             done
             FILE=$(find_gradle)
           fi
